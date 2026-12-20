@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
+use verity::ability::{self, Judge};
 use verity::bag;
 use verity::data::encounters::EncounterData;
 use verity::data::{GameData, Strings, string_table as st};
@@ -296,6 +297,9 @@ pub struct EditRequest {
     /// The PID from [`Session::closest_ivs`], sent with its IVs.
     #[tsify(optional, type = "number | undefined")]
     pub pid: Option<u32>,
+    /// The ability from [`Session::switch_ability`], sent with its PID.
+    #[tsify(optional, type = "number | undefined")]
+    pub ability: Option<u8>,
     /// HP, Atk, Def, Spe, SpA, SpD.
     #[tsify(optional, type = "number[] | undefined")]
     pub ivs: Option<Vec<u8>>,
@@ -364,6 +368,7 @@ impl EditRequest {
                 .map(|m| array(m, "moves"))
                 .transpose()?,
             pid: self.pid,
+            ability: self.ability,
             ivs: self
                 .ivs
                 .as_deref()
@@ -709,6 +714,19 @@ pub struct IvFix {
     pub pid: u32,
     /// Total IV points away from the request.
     pub distance: u32,
+}
+
+/// What switching to the other ability changes.
+#[derive(Serialize, Tsify)]
+#[serde(rename_all = "camelCase")]
+pub struct AbilitySwitch {
+    pub ability: u8,
+    pub pid: u32,
+    pub ivs: Vec<u8>,
+    /// Total IV points away from the request.
+    pub distance: u32,
+    /// The IVs go with the PID (a Gen 4 wild catch), so neither can change alone.
+    pub ivs_tied: bool,
 }
 
 fn game_id(kind: SaveKind) -> &'static str {
@@ -1369,6 +1387,48 @@ impl Editor {
         }
     }
 
+    /// The ability the Pokémon can switch to, if any. Needs the legality blobs.
+    pub fn other_ability(&mut self, box_index: i32, slot: u8) -> Result<Option<Named>, Invalid> {
+        let (_, pk) = self.pkm(box_index, slot)?;
+        let judge = self.judge();
+        Ok(ability::other(&judge, &pk).map(|a| named(st::ABILITIES, a.into())))
+    }
+
+    /// The PID, and for a Gen 4 wild catch the legal IVs closest to `ivs`, that give the
+    /// Pokémon its other ability. Nothing is written.
+    pub fn switch_ability(
+        &mut self,
+        box_index: i32,
+        slot: u8,
+        ivs: Vec<u8>,
+    ) -> Result<AbilitySwitch, Invalid> {
+        let ivs: [u8; 6] = ivs
+            .try_into()
+            .map_err(|_| Invalid::new("six IVs expected"))?;
+        let (_, pk) = self.pkm(box_index, slot)?;
+        match ability::switch(&self.judge(), &pk, ivs, CLOSEST_IV_BUDGET) {
+            Ok(s) => Ok(AbilitySwitch {
+                ability: s.ability,
+                pid: s.pid,
+                ivs: s.ivs.to_vec(),
+                distance: s.distance,
+                ivs_tied: s.ivs_tied,
+            }),
+            Err(e) => Err(Invalid::new(
+                verity::generate::status::GenStatus::from(e).text(),
+            )),
+        }
+    }
+
+    fn judge(&mut self) -> Judge<'static> {
+        let generation = self.open().generation();
+        Judge {
+            generation,
+            c4: context4(),
+            c5: if generation == 5 { context5() } else { None },
+        }
+    }
+
     fn check_save(&mut self) -> SaveCheck {
         use verity::safety::SaveIssue;
         let save = self.open();
@@ -1550,6 +1610,29 @@ impl Session {
         Ok(self
             .editor
             .closest_ivs(box_index, slot, target)?
+            .into_ts()?)
+    }
+
+    #[wasm_bindgen(js_name = otherAbility)]
+    pub fn other_ability(
+        &mut self,
+        box_index: i32,
+        slot: u8,
+    ) -> Result<Option<Ts<Named>>, JsError> {
+        let other = self.editor.other_ability(box_index, slot)?;
+        Ok(other.map(|n| n.into_ts()).transpose()?)
+    }
+
+    #[wasm_bindgen(js_name = switchAbility)]
+    pub fn switch_ability(
+        &mut self,
+        box_index: i32,
+        slot: u8,
+        ivs: Vec<u8>,
+    ) -> Result<Ts<AbilitySwitch>, JsError> {
+        Ok(self
+            .editor
+            .switch_ability(box_index, slot, ivs)?
             .into_ts()?)
     }
 

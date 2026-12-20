@@ -227,6 +227,8 @@
 								closestIvs={ov.generation === 4
 									? (ivs) => s.closestIvs(at.box, at.slot, new Uint8Array(ivs))
 									: undefined}
+								otherAbility={s.otherAbility(at.box, at.slot)}
+								switchAbility={(ivs) => s.switchAbility(at.box, at.slot, new Uint8Array(ivs))}
 							/>
 						{/key}
 					{:else}

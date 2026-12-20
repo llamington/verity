@@ -67,6 +67,7 @@ export type {
 	EditRequest,
 	Preview,
 	IvFix,
+	AbilitySwitch,
 	WildAdd,
 	EggAdd,
 	WildSlot,

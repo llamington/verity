@@ -362,6 +362,7 @@ fn edited(
         held_item: on(EDIT_ITEM).then_some(e.held_item),
         moves: on(EDIT_MOVES).then_some(e.moves),
         pid: on(EDIT_PID).then_some(e.pid),
+        ability: None,
         ivs: on(EDIT_IVS).then_some(e.ivs),
         evs: on(EDIT_EVS).then_some(e.evs),
         level: on(EDIT_LEVEL).then_some(e.level),
