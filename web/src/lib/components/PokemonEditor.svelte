@@ -7,6 +7,7 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as Select from '#lib/components/ui/native-select/index.js';
 	import LegalityReport from '#lib/components/LegalityReport.svelte';
+	import MovePicker from '#lib/components/MovePicker.svelte';
 	import { errorText } from '#lib/utils.js';
 	import type { Choices, EditRequest, IvFix, Named, Preview, Summary } from '#lib/verity.js';
 
@@ -290,12 +291,11 @@
 				{@const after = result.preview?.summary.moves[i]}
 				{@const check = result.preview?.legality.moves[i]}
 				<div class="flex flex-col gap-1">
-					<Select.Root aria-label="Move {i + 1}" class="w-full" bind:value={moves[i]}>
-						<Select.Option value={0}>—</Select.Option>
-						{#each choices.moves as m (m.id)}
-							<Select.Option value={m.id}>{name(m)}</Select.Option>
-						{/each}
-					</Select.Root>
+					<MovePicker
+						label="Move {i + 1}"
+						moves={choices.moves}
+						bind:value={() => moves[i] ?? 0, (v: number) => (moves[i] = v)}
+					/>
 					<div class="flex flex-wrap items-center gap-2 text-xs">
 						{#if after?.moveType}<Badge variant="outline">{name(after.moveType)}</Badge>{/if}
 						{#if after?.id}<span class="text-muted-foreground">PP {after.pp}</span>{/if}
