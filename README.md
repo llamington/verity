@@ -24,6 +24,7 @@ your save never leaves your device. It also runs on the DS itself (see below).
   failed.
 - **An editor that stays legal:** levels, moves, IVs and EVs, items, met data, nicknames and
   ribbons, with a live legality preview.
+- **Evolve:** any evolution a Pokémon can make, including by trade, without the trade (web).
 - **Add legal Pokémon:** wild encounters (Synchronize, Cute Charm, the Poké Radar) and Gen 4 eggs,
   generated the way the games do.
 - **Mystery Gifts:** deliver Wonder Cards and event gifts as the games do.

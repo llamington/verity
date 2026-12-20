@@ -9,6 +9,7 @@ extern crate alloc;
 pub mod bag;
 pub mod data;
 pub mod edit;
+pub mod evolve;
 pub mod generate;
 pub mod gift;
 pub mod legality;

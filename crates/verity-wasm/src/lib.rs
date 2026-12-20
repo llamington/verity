@@ -16,6 +16,7 @@ use verity::bag;
 use verity::data::encounters::EncounterData;
 use verity::data::{GameData, Strings, string_table as st};
 use verity::edit::{self, Edit, Met, Nickname};
+use verity::evolve::{self, Need, Target};
 use verity::generate::status::GenStatus;
 use verity::generate::wild4::Lead;
 use verity::generate::wizard::{self, Offer};
@@ -319,6 +320,9 @@ pub struct EditRequest {
     /// Back to the species name (ignored when `nickname` is set).
     #[tsify(optional, type = "boolean | undefined")]
     pub reset_nickname: Option<bool>,
+    /// Evolve into this species, one of [`Preview::evolutions`].
+    #[tsify(optional, type = "number | undefined")]
+    pub evolve: Option<u16>,
 }
 
 fn array<T: Copy + Default, const N: usize>(v: &[T], what: &str) -> Result<[T; N], Invalid> {
@@ -378,6 +382,7 @@ impl EditRequest {
                 .transpose()?,
             ribbons,
             nickname,
+            evolve: self.evolve,
         })
     }
 }
@@ -682,6 +687,19 @@ pub struct Preview {
     pub issue: Option<String>,
     pub legality: Legality,
     pub summary: Summary,
+    /// What it can evolve into with the rest of the edit applied.
+    pub evolutions: Vec<EvolutionChoice>,
+}
+
+/// A species the Pokémon can evolve into.
+#[derive(Serialize, Tsify)]
+#[serde(rename_all = "camelCase")]
+pub struct EvolutionChoice {
+    pub species: Named,
+    /// What it still needs, such as `level 16`; legal mode refuses until then.
+    pub needs: Option<String>,
+    /// The held item evolving uses up.
+    pub uses_item: Option<Named>,
 }
 
 #[derive(Serialize, Tsify)]
@@ -868,7 +886,7 @@ impl Editor {
         edit: &EditRequest,
     ) -> Result<Preview, Invalid> {
         let (_, original) = self.pkm(box_index, slot)?;
-        let (pk, rules) = self.edited(box_index, slot, edit)?;
+        let (pk, rules, evolutions) = self.edited(box_index, slot, edit)?;
         let issue = safety::check_pkm(&rules, &pk, pk.is_party_format())
             .err()
             .map(|i| i.text().into());
@@ -877,6 +895,10 @@ impl Editor {
             issue,
             legality: judge_edit(generation, &original, &pk),
             summary: summary(rules.kind, &pk),
+            evolutions: evolutions
+                .iter()
+                .map(|t| evolution_choice(t, generation))
+                .collect(),
         })
     }
 
@@ -890,8 +912,15 @@ impl Editor {
         legal_mode: bool,
     ) -> Result<Option<String>, Invalid> {
         let (_, original) = self.pkm(box_index, slot)?;
-        let (pk, rules) = self.edited(box_index, slot, edit)?;
+        let (pk, rules, evolutions) = self.edited(box_index, slot, edit)?;
         let generation = self.open().generation();
+        let unmet = evolutions
+            .iter()
+            .find(|t| Some(t.species) == edit.evolve)
+            .and_then(|t| t.need);
+        if legal_mode && let Some(n) = unmet {
+            return Ok(Some(format!("evolving needs {}", need_text(n))));
+        }
         if legal_mode && judge_edit(generation, &original, &pk).status == "illegal" {
             return Ok(Some("illegal (legal mode)".into()));
         }
@@ -899,6 +928,9 @@ impl Editor {
         let mut save = self.open();
         match safety::checked_set_pkm(&rules, &mut save, at, &pk) {
             Ok(()) => {
+                if edit.evolve.is_some() {
+                    save.register_dex(&pk);
+                }
                 self.dirty = true;
                 Ok(None)
             }
@@ -1368,27 +1400,58 @@ impl Editor {
         c
     }
 
+    /// The Pokémon with `req` applied, and what it could evolve into before any evolution in it.
     fn edited(
         &mut self,
         box_index: i32,
         slot: u8,
         req: &EditRequest,
-    ) -> Result<(Pkm, Rules<'static>), Invalid> {
+    ) -> Result<(Pkm, Rules<'static>, Vec<Target>), Invalid> {
         let (kind, pk) = self.pkm(box_index, slot)?;
         let rules = rules(kind).ok_or_else(|| Invalid::new("game data missing"))?;
-        let e = req.to_edit(&pk)?;
-        let names = match e.nickname {
-            Some(Nickname::Reset) => Some(
-                &context4()
-                    .ok_or_else(|| Invalid::new("legality data missing"))?
-                    .names4,
-            ),
-            _ => None,
+        let mut e = req.to_edit(&pk)?;
+        let names = if matches!(e.nickname, Some(Nickname::Reset)) || e.evolve.is_some() {
+            let names = match pk.format() {
+                Format::Pk4 => context4().map(|c| &c.names4),
+                Format::Pk5 => context5().map(|c| &c.names),
+            };
+            Some(names.ok_or_else(|| Invalid::new("legality data missing"))?)
+        } else {
+            None
         };
+        let evolve = e.evolve.take();
+        let at = slot_at(box_index, slot);
         let save = self.open();
-        let pk = edit::edited(&save, &rules, slot_at(box_index, slot), &e, names)
+        let pk = edit::edited(&save, &rules, at, &e, names)
             .ok_or_else(|| Invalid::new("no Pokémon there"))?;
-        Ok((pk, rules))
+        let targets = evolve::targets(&rules.game, &pk);
+        if evolve.is_none() {
+            return Ok((pk, rules, targets));
+        }
+        e.evolve = evolve;
+        let pk = edit::edited(&save, &rules, at, &e, names)
+            .ok_or_else(|| Invalid::new("it can't evolve into that"))?;
+        Ok((pk, rules, targets))
+    }
+}
+
+fn need_text(n: Need) -> String {
+    match n {
+        Need::Level(l) => format!("level {l}"),
+        Need::Beauty(b) => format!("Beauty {b}"),
+    }
+}
+
+fn evolution_choice(t: &Target, generation: u8) -> EvolutionChoice {
+    let items = if generation == 4 {
+        st::ITEMS4
+    } else {
+        st::ITEMS5
+    };
+    EvolutionChoice {
+        species: named(st::SPECIES, t.species),
+        needs: t.need.map(need_text),
+        uses_item: (t.uses_item != 0).then(|| named(items, t.uses_item)),
     }
 }
 

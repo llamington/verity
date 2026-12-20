@@ -33,6 +33,14 @@ saves (3 flag bytes + storage CRC).
 `Pkm::set_moves` writes move IDs only; `Pkm::set_moves_with_pp` matches PKHeX `PKM.SetMoves`
 (refills PP via `SetMaximumPPCurrent`) and is what the differential test uses.
 
+## Evolving
+
+`verity::evolve` evolves a Pokémon as the game does, so legal mode asks for a level-up in this game
+where one is needed. PKHeX can accept the result without it when the evolved species could have been
+met as it is (a wild Golbat) or could have evolved before a transfer. Trades, items, friendship,
+places and times are assumed. Shedinja isn't offered: the Nincada becomes a Ninjask.
+`tests/oracle_evolve.rs` compares the rest with PKHeX.
+
 ## Pokédex registration
 
 `Save::register_dex` ports PKHeX `Zukan4.SetDex` / `Zukan5.SetDex` byte-for-byte, including

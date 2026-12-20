@@ -294,6 +294,7 @@ public static class Program
                     valid = la.Valid,
                     report = la.Report(),
                     enc_kind = la.EncounterMatch.GetType().Name,
+                    enc_species = la.EncounterMatch.Species,
                     enc_index = la.EncounterMatch is PCD pcdm ? Array.IndexOf(EncounterEvent.MGDB_G4, pcdm) : -1,
                     move_valid = la.Info.Moves.Select(m => m.Valid).ToArray(),
                     evo_gen4 = pkm.Format == 4 && pkm.Generation == 4
