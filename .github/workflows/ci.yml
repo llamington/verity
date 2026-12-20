@@ -161,7 +161,8 @@ jobs:
     concurrency:
       group: ${{ github.event_name == 'push' && 'deploy' || format('preview-{0}', github.event.number) }}
       cancel-in-progress: false
-    # Links the site from the pull request ("View deployment").
+    outputs:
+      url: ${{ steps.site.outputs.url }}
     environment:
       name: ${{ github.event_name == 'push' && 'production' || 'preview' }}
       url: ${{ steps.site.outputs.url }}
@@ -218,3 +219,36 @@ jobs:
       - name: No Cloudflare secrets
         if: env.CLOUDFLARE != 'true'
         run: echo "::notice::Site built; upload skipped (set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)."
+
+  comment:
+    name: Comment the preview link
+    needs: deploy
+    if: >-
+      !cancelled() && github.event_name == 'pull_request' && needs.deploy.result == 'success' &&
+      needs.deploy.outputs.url != ''
+    runs-on: ubuntu-latest
+    # Its own job, without a checkout, so nothing from the pull request runs with write access.
+    permissions:
+      pull-requests: write
+    steps:
+      # One comment for each pull request, updated as it gets new commits.
+      - name: Add or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          URL: ${{ needs.deploy.outputs.url }}
+        run: |
+          marker='<!-- verity-preview -->'
+          body="$marker
+          **Preview:** $URL/app
+
+          Built from $SHA. Updates with each push."
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          if [ -n "$id" ]; then
+            gh api --silent -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body"
+          else
+            gh api --silent "repos/$REPO/issues/$PR/comments" -f body="$body"
+          fi
