@@ -83,6 +83,10 @@ commit-msg hook (installed by `npm install`) and CI both check this.
 
 Keep each pull request to one change, with tests, and say how you verified it.
 
+When a pull request from a branch of this repository changes the web app, CI publishes a preview
+at `https://pr-<number>-verity.llamington.workers.dev` and links it from the pull request. Forks
+don't get one.
+
 ## Reporting bugs
 
 Open an issue with the game, what you did, and what happened. If a save is involved, attach it
