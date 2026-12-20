@@ -1,6 +1,6 @@
 <script module lang="ts">
 	import { defineMeta } from '@storybook/addon-svelte-csf';
-	import { expect, fn, waitFor } from 'storybook/test';
+	import { expect, fn, screen, waitFor } from 'storybook/test';
 	import PokemonEditor from './PokemonEditor.svelte';
 	import { choices, summary } from './fixtures.js';
 	import type { EditRequest, Preview } from '#lib/verity.js';
@@ -138,7 +138,10 @@
 	name="Moves, met data and ribbons"
 	play={async ({ canvas, userEvent }) => {
 		await userEvent.click(canvas.getByRole('tab', { name: 'Moves' }));
-		await userEvent.selectOptions(canvas.getByLabelText('Move 1'), '29'); // Headbutt
+		await userEvent.click(canvas.getByRole('combobox', { name: /^Move 1:/ }));
+		await userEvent.type(await screen.findByLabelText('Search moves'), 'head');
+		await userEvent.click(await screen.findByRole('option', { name: 'Headbutt' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		await expect(lastRequest().moves).toEqual([29, 89, 29, 53]);
 		await userEvent.click(canvas.getByRole('tab', { name: 'Met' }));
 		await userEvent.selectOptions(canvas.getByLabelText('Met location'), '127'); // Cherrygrove
