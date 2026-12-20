@@ -147,18 +147,27 @@ jobs:
   deploy:
     name: Deploy web (Cloudflare Workers)
     needs: [changes, web]
-    # Pushes to main whose web checks passed. Without the Cloudflare secrets the site is still
-    # built (so the build stays tested) and the upload is skipped.
+    # Pushes to main whose web checks passed go live. Pull requests get a preview at their own
+    # address instead; those from forks and Dependabot can't read the Cloudflare secrets, so they
+    # don't. Without the secrets the site is still built (so the build stays tested) and the
+    # upload is skipped.
     if: >-
-      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      needs.web.result == 'success'
+      !cancelled() && needs.web.result == 'success' && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' &&
+          github.event.pull_request.head.repo.full_name == github.repository)
+      )
     runs-on: ubuntu-latest
     concurrency:
-      group: deploy
+      group: ${{ github.event_name == 'push' && 'deploy' || format('preview-{0}', github.event.number) }}
       cancel-in-progress: false
+    # Links the site from the pull request ("View deployment").
+    environment:
+      name: ${{ github.event_name == 'push' && 'production' || 'preview' }}
+      url: ${{ steps.site.outputs.url }}
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Whether the secrets are set; only the upload steps get the secrets themselves.
+      CLOUDFLARE: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned toolchain
@@ -182,15 +191,30 @@ jobs:
       - name: Build the site (release WASM, blobs in static/data)
         run: npm run build
         working-directory: web
-      # Static files on Workers (web/wrangler.jsonc); the Worker is created on first deploy.
-      - name: Deploy
-        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+      # Static files on Workers (web/wrangler.jsonc); the Worker is created on first deploy. A
+      # preview is a version that is uploaded but not deployed, under an alias that stays the same
+      # as the pull request gets new commits.
+      - name: Upload
+        if: env.CLOUDFLARE == 'true'
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: web
-          command: deploy
+          command: >-
+            ${{ github.event_name == 'push' && 'deploy'
+            || format('versions upload --preview-alias pr-{0}', github.event.number) }}
+      - name: Check that the site answers
+        id: site
+        if: env.CLOUDFLARE == 'true'
+        env:
+          ALIAS: ${{ github.event_name == 'pull_request' && format('pr-{0}-', github.event.number) || '' }}
+        run: |
+          url="https://${ALIAS}verity.llamington.workers.dev"
+          # A new alias takes a moment to resolve.
+          curl -fsS --retry 12 --retry-delay 5 --retry-all-errors -o /dev/null "$url/app"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Site: $url" >> "$GITHUB_STEP_SUMMARY"
       - name: No Cloudflare secrets
-        if: env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == ''
-        run: echo "::notice::Site built; deploy skipped (set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)."
+        if: env.CLOUDFLARE != 'true'
+        run: echo "::notice::Site built; upload skipped (set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)."
