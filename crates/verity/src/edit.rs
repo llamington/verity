@@ -28,6 +28,8 @@ pub struct Edit {
     /// Bytes 0x24..0x28, 0x3C..0x40, 0x60..0x64.
     pub ribbons: Option<[u8; 12]>,
     pub nickname: Option<Nickname>,
+    /// Evolve into this species (see [`crate::evolve`]), after the other fields.
+    pub evolve: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -64,8 +66,9 @@ impl Nickname {
 }
 
 /// The Pokémon at `slot` with `e` applied (party stats recomputed, checksum refreshed). `None`
-/// for an empty or out-of-range slot, or a nickname reset without `names` (the per-language
-/// species names, `names4.bin`).
+/// for an empty or out-of-range slot, a nickname reset or evolution without `names` (the
+/// save's per-language species names, `names4.bin` or `names5.bin`), or a species it can't
+/// evolve into.
 pub fn edited(
     save: &Save,
     rules: &Rules,
@@ -126,23 +129,34 @@ pub fn edited(
             pk.set_is_nicknamed(true);
         }
         Some(Nickname::Reset) => {
-            let name = names?.get(pk.language() as u16, pk.species() as usize);
-            let mut buf = [0u16; NICKNAME_MAX];
-            let mut n = 0;
-            for c in name.iter().take(NICKNAME_MAX) {
-                buf[n] = c;
-                n += 1;
-            }
-            pk.set_nickname(&buf[..n]);
+            set_species_name(&mut pk, names?);
             pk.set_is_nicknamed(false);
         }
         None => {}
     }
+    if let Some(species) = e.evolve
+        && !crate::evolve::evolve(&rules.game, &mut pk, species, names?)
+    {
+        return None;
+    }
     if pk.is_party_format() {
+        let pi = rules.game.species_form(pk.species(), pk.form());
         pk.reset_party_stats(&pi.base_info());
     }
     pk.refresh_checksum();
     Some(pk)
+}
+
+/// Writes the species name in the Pokémon's language as its nickname.
+pub(crate) fn set_species_name(pk: &mut Pkm, names: &Strings) {
+    let name = names.get(pk.language() as u16, pk.species() as usize);
+    let mut buf = [0u16; NICKNAME_MAX];
+    let mut n = 0;
+    for c in name.iter().take(NICKNAME_MAX) {
+        buf[n] = c;
+        n += 1;
+    }
+    pk.set_nickname(&buf[..n]);
 }
 
 /// The ribbons the editors list, in order, with their place in [`Edit::ribbons`]: the Sinnoh set

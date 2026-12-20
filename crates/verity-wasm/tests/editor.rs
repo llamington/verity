@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use verity::save::Save;
 use verity_wasm::{EditRequest, Editor, EggAdd, Invalid, MetRequest, WildAdd, attach_blob};
 
 fn root() -> PathBuf {
@@ -281,6 +282,133 @@ fn closest_ivs_needs_six_values_and_a_gen4_wild_catch() {
         ..EditRequest::default()
     };
     assert_eq!(ed.preview(-1, 0, &e).unwrap().legality.status, "legal");
+}
+
+/// A blank Platinum or Black save from the oracle's synthetic set, with `species` caught in an
+/// empty box slot. Skips without the blobs or `corpus/synthetic`.
+fn with_wild(file: &str, game: &str, version: u8, species: u16) -> Option<(Editor, i32, u8)> {
+    attach_all(game)?;
+    let bytes = fs::read(root().join("corpus/synthetic").join(file)).ok()?;
+    let mut ed = Editor::new(bytes).unwrap();
+    let (b, s) = first_empty_box_slot(&mut ed);
+    assert_eq!(ed.add_wild(b, s, &wild(version, species)), Ok(None));
+    Some((ed, b, s))
+}
+
+fn evolving(species: u16) -> EditRequest {
+    EditRequest {
+        evolve: Some(species),
+        ..EditRequest::default()
+    }
+}
+
+#[test]
+fn a_trade_evolution_needs_no_trade() {
+    let Some((mut ed, b, s)) = with_wild("platinum.sav", "pt", 12, 93) else {
+        return;
+    };
+    let before = ed.preview(b, s, &EditRequest::default()).unwrap();
+    assert_eq!(before.evolutions.len(), 1);
+    assert_eq!(before.evolutions[0].species.name.as_deref(), Some("Gengar"));
+    assert_eq!(before.evolutions[0].needs, None);
+
+    let after = ed.preview(b, s, &evolving(94)).unwrap();
+    assert_eq!(after.issue, None);
+    assert_eq!(
+        after.legality.status, "legal",
+        "{:?}",
+        after.legality.checks
+    );
+    assert_eq!(after.summary.mon.nickname, "GENGAR");
+    assert_eq!(after.summary.pid, before.summary.pid);
+    assert_eq!(
+        ed.summary(b, s).unwrap().mon.species,
+        93,
+        "a preview writes nothing"
+    );
+
+    assert_eq!(ed.apply(b, s, &evolving(94), true), Ok(None));
+    let bytes = ed.finalize().unwrap();
+    let mut saved = bytes.clone();
+    assert!(
+        Save::open(&mut saved).unwrap().dex_caught(94),
+        "in the Pokédex"
+    );
+    let mut reopened = Editor::new(bytes).unwrap();
+    let gengar = reopened.summary(b, s).unwrap();
+    assert_eq!(gengar.mon.species, 94);
+    assert_eq!(gengar.ability.name.as_deref(), Some("Levitate"));
+}
+
+#[test]
+fn the_trade_item_is_used_up_and_a_nickname_kept() {
+    // Onix holding a Metal Coat.
+    let Some((mut ed, b, s)) = with_wild("platinum.sav", "pt", 12, 95) else {
+        return;
+    };
+    let mut e = EditRequest {
+        held_item: Some(233),
+        nickname: Some("Rocky".into()),
+        ..EditRequest::default()
+    };
+    let offered = ed.preview(b, s, &e).unwrap().evolutions;
+    let item = offered[0].uses_item.as_ref().unwrap();
+    assert_eq!(item.name.as_deref(), Some("Metal Coat"));
+    e.evolve = Some(208);
+    let steelix = ed.preview(b, s, &e).unwrap().summary;
+    assert_eq!((steelix.mon.species, steelix.held_item.id), (208, 0));
+    assert_eq!(steelix.mon.nickname, "Rocky");
+    // Another item stays.
+    e.held_item = Some(234);
+    let steelix = ed.preview(b, s, &e).unwrap().summary;
+    assert_eq!(steelix.held_item.id, 234);
+}
+
+#[test]
+fn a_missing_level_is_refused_in_legal_mode_until_it_is_set() {
+    // Starly evolves at level 14.
+    let Some((mut ed, b, s)) = with_wild("platinum.sav", "pt", 12, 396) else {
+        return;
+    };
+    let p = ed.preview(b, s, &evolving(397)).unwrap();
+    assert_eq!(p.evolutions[0].needs.as_deref(), Some("level 14"));
+    assert_eq!(p.legality.status, "illegal");
+    assert_eq!(
+        ed.apply(b, s, &evolving(397), true),
+        Ok(Some("evolving needs level 14".into()))
+    );
+    let e = EditRequest {
+        level: Some(14),
+        ..evolving(397)
+    };
+    assert_eq!(ed.preview(b, s, &e).unwrap().evolutions[0].needs, None);
+    assert_eq!(ed.apply(b, s, &e, true), Ok(None));
+    // The next stage, and only a real evolution.
+    assert_eq!(
+        ed.preview(b, s, &evolving(445)).err(),
+        Some(err("it can't evolve into that"))
+    );
+}
+
+#[test]
+fn gen5_names_are_used_in_gen5() {
+    // Patrat, a species the Gen 4 names don't have.
+    let Some((mut ed, b, s)) = with_wild("black.sav", "bw", 21, 504) else {
+        return;
+    };
+    let e = EditRequest {
+        level: Some(20),
+        ..evolving(505)
+    };
+    let p = ed.preview(b, s, &e).unwrap();
+    assert_eq!(p.summary.mon.nickname, "Watchog");
+    assert_eq!(p.legality.status, "legal", "{:?}", p.legality.checks);
+    let reset = EditRequest {
+        reset_nickname: Some(true),
+        ..EditRequest::default()
+    };
+    let p = ed.preview(b, s, &reset).unwrap();
+    assert_eq!(p.summary.mon.nickname, "Patrat");
 }
 
 // ---- adding --------------------------------------------------------------------------------------

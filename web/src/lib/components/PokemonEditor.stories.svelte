@@ -2,7 +2,7 @@
 	import { defineMeta } from '@storybook/addon-svelte-csf';
 	import { expect, fn, screen, waitFor } from 'storybook/test';
 	import PokemonEditor from './PokemonEditor.svelte';
-	import { choices, summary } from './fixtures.js';
+	import { choices, n, summary } from './fixtures.js';
 	import type { EditRequest, Preview } from '#lib/verity.js';
 
 	const how = ['TM/HM', 'TM/HM', 'tutor', 'level up (42)'];
@@ -18,7 +18,8 @@
 				moves: how.map((h) => ({ how: h, valid: true })),
 				origin: 'fixed encounter, New Bark Town'
 			},
-			summary
+			summary,
+			evolutions: []
 		};
 	}
 	const applyOf = (e: EditRequest, legal: boolean) =>
@@ -153,5 +154,66 @@
 		await userEvent.click(canvas.getByRole('tab', { name: 'Misc' }));
 		await userEvent.click(canvas.getByLabelText('Ribbon 2'));
 		await expect(lastRequest().ribbons?.slice(0, 3)).toEqual([true, true, false]);
+	}}
+/>
+
+<Story
+	name="Evolve"
+	args={{
+		preview: fn((e: EditRequest) => ({
+			...previewOf(e),
+			evolutions: [
+				{ species: n(80, 'Slowbro'), needs: 'level 37', usesItem: undefined },
+				{ species: n(199, 'Slowking'), needs: undefined, usesItem: n(221, 'King’s Rock') }
+			]
+		}))
+	}}
+	play={async ({ canvas, userEvent, args }) => {
+		const slowking = canvas.getByRole('button', { name: 'Slowking' });
+		await expect(canvas.getByText('Slowbro needs level 37.')).toBeVisible();
+		await userEvent.click(slowking);
+		await expect(slowking).toHaveAttribute('aria-pressed', 'true');
+		await expect(canvas.getByText('Uses up the held King’s Rock.')).toBeVisible();
+		await userEvent.click(canvas.getByRole('button', { name: 'Apply' }));
+		await expect(args.apply).toHaveBeenLastCalledWith({ evolve: 199 }, true);
+		// Choosing it again takes it back.
+		await userEvent.click(slowking);
+		await expect(slowking).toHaveAttribute('aria-pressed', 'false');
+		await expect(canvas.getByRole('button', { name: 'Apply' })).toBeDisabled();
+	}}
+/>
+
+<Story
+	name="Evolutions that need a level"
+	args={{
+		preview: fn((e: EditRequest) => {
+			const p = previewOf(e);
+			return {
+				...p,
+				legality: e.evolve
+					? { ...p.legality, status: 'illegal', checks: ['Encounter'] }
+					: p.legality,
+				evolutions: [
+					{ species: n(134, 'Vaporeon'), needs: undefined, usesItem: undefined },
+					{ species: n(196, 'Espeon'), needs: 'level 19', usesItem: undefined },
+					{ species: n(197, 'Umbreon'), needs: 'level 19', usesItem: undefined }
+				]
+			};
+		})
+	}}
+	play={async ({ canvas, userEvent }) => {
+		await expect(canvas.getByText('Espeon and Umbreon need level 19.')).toBeVisible();
+		await userEvent.click(canvas.getByRole('button', { name: 'Espeon' }));
+		await expect(canvas.getByTestId('legality')).toHaveTextContent('Illegal');
+		await expect(canvas.queryByText('Encounter')).toBeNull();
+		await userEvent.click(canvas.getByRole('button', { name: 'Vaporeon' }));
+		await expect(canvas.getByText('Encounter')).toBeVisible();
+	}}
+/>
+
+<Story
+	name="Nothing to evolve into"
+	play={async ({ canvas }) => {
+		await expect(canvas.queryByTestId('evolve')).toBeNull();
 	}}
 />

@@ -53,6 +53,8 @@
 	let metDate = $state(orig.metDate);
 	let contest = $state([...orig.contest]);
 	let ribbons = $state([...orig.ribbons]);
+	/** The species to evolve into, if any. */
+	let evolve: number | undefined = $state();
 	let legalMode = $state(true);
 	let status = $state('');
 	let ivNote = $state('');
@@ -88,6 +90,7 @@
 			r.met = { location: metLocation, level: clamp(metLevel, 0, 100), date: metDate };
 		if (!same(contest, orig.contest)) r.contest = contest.map((v) => clamp(v, 0, 255));
 		if (ribbons.some((v, i) => v !== orig.ribbons[i])) r.ribbons = ribbons;
+		if (evolve !== undefined) r.evolve = evolve;
 		return r;
 	});
 	const edited = $derived(Object.keys(request).length > 0);
@@ -126,6 +129,23 @@
 	}
 
 	const name = (n: Named) => n.name ?? `#${n.id}`;
+	/** The chosen evolution. */
+	const evolution = $derived(result.preview?.evolutions.find((e) => e.species.id === evolve));
+	const listed = new Intl.ListFormat('en-GB');
+	/** One line for each thing evolutions still need, naming every species that needs it. */
+	const evolutionNeeds = $derived.by(() => {
+		const all = result.preview?.evolutions ?? [];
+		return [...new Set(all.flatMap((e) => e.needs ?? []))].map((needs) => {
+			const who = all.filter((e) => e.needs === needs).map((e) => name(e.species));
+			return `${listed.format(who)} ${who.length > 1 ? 'need' : 'needs'} ${needs}.`;
+		});
+	});
+	/** While the evolution lacks something, its note says so better than the failed checks. */
+	const legality = $derived(
+		result.preview && evolution?.needs
+			? { ...result.preview.legality, checks: [] }
+			: result.preview?.legality
+	);
 	const ensure = (list: Named[], id: number) =>
 		list.some((n) => n.id === id) ? list : [{ id, name: undefined }, ...list];
 	const locationList = $derived(ensure(choices.locations, metLocation));
@@ -161,6 +181,7 @@
 						metDate = orig.metDate;
 						contest = [...orig.contest];
 						ribbons = [...orig.ribbons];
+						evolve = undefined;
 						status = ivNote = '';
 					}}>Undo changes</Button
 				>
@@ -182,7 +203,7 @@
 				<Badge variant="secondary">OK</Badge>
 			{/if}
 		</div>
-		<LegalityReport legality={result.preview?.legality} />
+		<LegalityReport {legality} />
 		<p class="text-muted-foreground" role="status" data-testid="edit-status">
 			{status || (edited ? 'Edited, not applied yet.' : 'No changes yet.')}
 		</p>
@@ -198,6 +219,32 @@
 		</Tabs.List>
 
 		<Tabs.Content value="main" class="flex flex-col gap-3 pt-3">
+			{#if result.preview?.evolutions.length}
+				<fieldset class="flex flex-col gap-2" data-testid="evolve">
+					<legend class="mb-1 font-medium">Evolve into</legend>
+					<div class="flex flex-wrap gap-2">
+						{#each result.preview.evolutions as e (e.species.id)}
+							{@const chosen = evolve === e.species.id}
+							<Button
+								variant={chosen ? 'default' : 'outline'}
+								size="sm"
+								aria-pressed={chosen}
+								onclick={() => (evolve = chosen ? undefined : e.species.id)}
+							>
+								{name(e.species)}
+							</Button>
+						{/each}
+					</div>
+					{#each evolutionNeeds as note (note)}
+						<p class="text-xs text-muted-foreground">{note}</p>
+					{/each}
+					{#if evolution?.usesItem}
+						<p class="text-xs text-muted-foreground">
+							Uses up the held {name(evolution.usesItem)}.
+						</p>
+					{/if}
+				</fieldset>
+			{/if}
 			<div class="flex flex-col gap-1">
 				<Label for="nickname">Nickname</Label>
 				<div class="flex gap-2">
@@ -205,7 +252,7 @@
 						id="nickname"
 						bind:value={nickname}
 						maxlength={choices.nicknameMax}
-						placeholder={orig.mon.speciesName ?? ''}
+						placeholder={result.preview?.summary.mon.speciesName ?? orig.mon.speciesName ?? ''}
 						disabled={resetNickname}
 						autocomplete="off"
 					/>

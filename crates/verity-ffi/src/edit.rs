@@ -375,6 +375,7 @@ fn edited(
         contest: on(EDIT_CONTEST).then_some(e.contest),
         ribbons: on(EDIT_RIBBONS).then_some(e.ribbons),
         nickname,
+        evolve: None,
     };
     // The species names live in the Gen 4 context; build it only for a reset.
     let names = if matches!(nickname, Some(Nickname::Reset)) {
