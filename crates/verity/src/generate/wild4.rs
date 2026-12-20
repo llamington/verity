@@ -681,8 +681,52 @@ pub struct IvProposal {
     pub distance: u32,
 }
 
+/// Closest legal IV spread to `target` for a shiny `req`. So few PIDs are shiny for one trainer
+/// that a search outward from the target rarely meets one; this tries them all.
+fn closest_shiny_ivs(
+    req: &Request,
+    target: [u8; 6],
+    ratio: &impl Fn(u16) -> u8,
+) -> Result<IvProposal, GenError> {
+    let bounds = level_bounds(req)?;
+    let nature = effective_nature(req)?;
+    let id = (req.tid ^ req.sid) as u32;
+    let mut best: Option<IvProposal> = None;
+    for low in (0..=0xFFFFu32).filter(|&low| low_ok(req, low)) {
+        for x in 0..8 {
+            let pid = (id ^ low ^ x) << 16 | low;
+            if !pid_ok(req, pid, nature) {
+                continue;
+            }
+            let mut buf = [0u32; MAX_SEEDS_PID];
+            let n = seeds(&mut buf, pid << 16, pid & 0xFFFF_0000);
+            for &seed in &buf[..n] {
+                let iv32 = ivs_after_pid(seed);
+                let ivs: [u8; 6] = core::array::from_fn(|i| ((iv32 >> (5 * i)) & 0x1F) as u8);
+                let diff: [i8; 6] = core::array::from_fn(|i| ivs[i] as i8 - target[i] as i8);
+                let distance = diff.iter().map(|d| d.unsigned_abs() as u32).sum();
+                if best.as_ref().is_some_and(|b| b.distance <= distance)
+                    || !hidden_power_ok(req, iv32)
+                {
+                    continue;
+                }
+                if let Some(generated) = validate(req, pid, iv32, bounds, ratio) {
+                    best = Some(IvProposal {
+                        generated,
+                        ivs,
+                        diff,
+                        exhaustive: true,
+                        distance,
+                    });
+                }
+            }
+        }
+    }
+    best.ok_or(GenError::BudgetExhausted)
+}
+
 /// Closest legal IV spread to `target`: ascending L1 distance, then fewest changed
-/// stats. `budget` caps the number of spreads tested.
+/// stats. `budget` caps the number of spreads tested (a shiny request needs none).
 pub fn closest_legal_ivs(
     req: &Request,
     target: [u8; 6],
@@ -690,6 +734,10 @@ pub fn closest_legal_ivs(
     ratio: impl Fn(u16) -> u8,
 ) -> Result<IvProposal, GenError> {
     let target = target.map(|v| v.min(31));
+    if req.shiny && !matches!(req.lead, Lead::CuteCharm { .. } | Lead::PokeRadarChain) {
+        unown_form_possible(req)?;
+        return closest_shiny_ivs(req, target, &ratio);
+    }
     let mut tested = 0u32;
     for d in 0..=(31 * 6) {
         let ks = if d == 0 { 0..=0 } else { 1..=6.min(d) };

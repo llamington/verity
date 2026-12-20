@@ -125,7 +125,7 @@ pub fn targets(game: &GameData, pk: &Pkm) -> Vec<Target> {
 
 /// The ability `pk` has as the species in `abilities`: evolving keeps the slot, which is the
 /// hidden one, or set by the PID (bit 0 for a Gen 3 or 4 origin, bit 16 for Gen 5).
-fn ability(pk: &Pkm, abilities: [u8; 3]) -> u8 {
+pub(crate) fn ability(pk: &Pkm, abilities: [u8; 3]) -> u8 {
     let [first, second, hidden] = abilities;
     let second_slot = if pk.format() == Format::Pk5 && pk.version() >= 20 {
         (pk.pid() >> 16) & 1 != 0

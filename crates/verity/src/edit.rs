@@ -15,6 +15,8 @@ pub struct Edit {
     pub moves: Option<[u16; 4]>,
     /// The PID that goes with a closest-legal IV spread (set before the IVs).
     pub pid: Option<u32>,
+    /// The ability that goes with `pid` (see [`crate::ability`]).
+    pub ability: Option<u8>,
     /// HP, Atk, Def, Spe, SpA, SpD.
     pub ivs: Option<[u8; 6]>,
     pub evs: Option<[u8; 6]>,
@@ -96,6 +98,9 @@ pub fn edited(
     }
     if let Some(v) = e.pid {
         pk.set_pid(v);
+    }
+    if let Some(v) = e.ability {
+        pk.set_ability(v);
     }
     if let Some(v) = e.ivs {
         pk.set_ivs(v);

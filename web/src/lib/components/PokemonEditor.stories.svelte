@@ -217,3 +217,75 @@
 		await expect(canvas.queryByTestId('evolve')).toBeNull();
 	}}
 />
+
+<Story
+	name="Switch ability (Gen 4 wild: IVs go with the PID)"
+	args={{
+		otherAbility: n(18, 'Flash Fire'),
+		switchAbility: fn((ivs: number[]) => ({
+			ability: 18,
+			pid: 0x1234,
+			ivs: ivs.map((v) => v & ~1),
+			distance: 4,
+			ivsTied: true
+		}))
+	}}
+	play={async ({ canvas, userEvent }) => {
+		await userEvent.click(canvas.getByRole('button', { name: 'Switch to Flash Fire' }));
+		await expect(canvas.getByTestId('ability-note')).toHaveTextContent('IVs by 4 points');
+		// summary.ivs is [11, 3, 8, 23, 26, 29].
+		const request = { ability: 18, pid: 0x1234, ivs: [10, 2, 8, 22, 26, 28] };
+		await expect(lastRequest()).toEqual(request);
+		// Taking it back restores the IVs.
+		await userEvent.click(canvas.getByRole('button', { name: 'Keep Blaze' }));
+		await expect(lastRequest()).toEqual({});
+		// A hand-set IV no longer fits the PID, so the switch goes too.
+		await userEvent.click(canvas.getByRole('button', { name: 'Switch to Flash Fire' }));
+		await userEvent.click(canvas.getByRole('tab', { name: 'Stats' }));
+		const hp = canvas.getByLabelText('HP IV');
+		await userEvent.clear(hp);
+		await userEvent.type(hp, '31');
+		await waitFor(() => expect(lastRequest().ability).toBeUndefined());
+		await expect(lastRequest().pid).toBeUndefined();
+	}}
+/>
+
+<Story
+	name="Switch ability (IVs free)"
+	args={{
+		otherAbility: n(18, 'Flash Fire'),
+		switchAbility: fn((ivs: number[]) => ({
+			ability: 18,
+			pid: 0x1234,
+			ivs,
+			distance: 0,
+			ivsTied: false
+		}))
+	}}
+	play={async ({ canvas, userEvent }) => {
+		await userEvent.click(canvas.getByRole('button', { name: 'Switch to Flash Fire' }));
+		await expect(lastRequest()).toEqual({ ability: 18, pid: 0x1234 });
+		// IVs can still be set by hand.
+		await userEvent.click(canvas.getByRole('tab', { name: 'Stats' }));
+		const hp = canvas.getByLabelText('HP IV');
+		await userEvent.clear(hp);
+		await userEvent.type(hp, '31');
+		await waitFor(() => expect(lastRequest().ivs?.[0]).toBe(31));
+		await expect(lastRequest()).toMatchObject({ ability: 18, pid: 0x1234 });
+	}}
+/>
+
+<Story
+	name="Switch ability finds no match"
+	args={{
+		otherAbility: n(18, 'Flash Fire'),
+		switchAbility: fn(() => {
+			throw new Error('No legal frame found (try again)');
+		})
+	}}
+	play={async ({ canvas, userEvent }) => {
+		await userEvent.click(canvas.getByRole('button', { name: 'Switch to Flash Fire' }));
+		await expect(canvas.getByTestId('ability-note')).toHaveTextContent('No switch: No legal frame');
+		await expect(lastRequest()).toEqual({});
+	}}
+/>

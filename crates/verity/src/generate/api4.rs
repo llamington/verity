@@ -143,6 +143,17 @@ pub fn closest_ivs_for(
     target: [u8; 6],
     budget: u32,
 ) -> Result<IvFix, Error> {
+    closest_ivs_with(ctx, pk, target, (pk.pid() & 1) as u8, budget)
+}
+
+/// [`closest_ivs_for`] with the ability slot (PID bit 0) `ability_bit`.
+pub(crate) fn closest_ivs_with(
+    ctx: &Context4,
+    pk: &Pkm,
+    target: [u8; 6],
+    ability_bit: u8,
+    budget: u32,
+) -> Result<IvFix, Error> {
     let report = analyze4(ctx, pk);
     let Matched::Slot { encounter: e, .. } = report.matched else {
         return Err(Error::NotWild);
@@ -166,7 +177,7 @@ pub fn closest_ivs_for(
         met_level: Some(pk.met_level()),
         nature: Some((pid % 25) as u8),
         gender: Some(crate::pkm::derived::gender_from_pid(pid, enc_ratio)),
-        ability_bit: Some((pid & 1) as u8),
+        ability_bit: Some(ability_bit),
         shiny,
         lead: Lead::None,
         hidden_power_type: None,

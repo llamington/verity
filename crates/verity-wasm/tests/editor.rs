@@ -295,6 +295,57 @@ fn with_wild(file: &str, game: &str, version: u8, species: u16) -> Option<(Edito
     Some((ed, b, s))
 }
 
+#[test]
+fn switching_the_ability_keeps_the_rest_and_stays_legal() {
+    // Bronzor: Levitate or Heatproof. Pidove: Big Pecks or Super Luck.
+    for (file, game, version, species, gen4) in [
+        ("platinum.sav", "pt", 12, 436, true),
+        ("black.sav", "bw", 21, 519, false),
+    ] {
+        let Some((mut ed, b, s)) = with_wild(file, game, version, species) else {
+            return;
+        };
+        let before = ed.summary(b, s).unwrap();
+        let to = ed.other_ability(b, s).unwrap().unwrap();
+        assert_ne!(to.id, before.ability.id);
+        let ivs: Vec<u8> = before.ivs.iter().map(|v| *v as u8).collect();
+        let sw = ed.switch_ability(b, s, ivs).unwrap();
+        assert_eq!((u16::from(sw.ability), sw.ivs_tied), (to.id, gen4));
+        assert!(gen4 || sw.distance == 0);
+        let e = EditRequest {
+            ability: Some(sw.ability),
+            pid: Some(sw.pid),
+            ivs: Some(sw.ivs),
+            ..EditRequest::default()
+        };
+        assert_eq!(ed.apply(b, s, &e, true), Ok(None));
+        let after = ed.summary(b, s).unwrap();
+        assert_eq!(after.ability.name, to.name);
+        assert_eq!(
+            (after.nature.id, after.gender, after.mon.shiny),
+            (before.nature.id, before.gender, before.mon.shiny)
+        );
+        // And back again.
+        assert_eq!(
+            ed.other_ability(b, s).unwrap().unwrap().id,
+            before.ability.id
+        );
+    }
+}
+
+#[test]
+fn one_ability_offers_no_switch() {
+    // Haunter only has Levitate.
+    let Some((mut ed, b, s)) = with_wild("platinum.sav", "pt", 12, 93) else {
+        return;
+    };
+    assert!(ed.other_ability(b, s).unwrap().is_none());
+    assert_eq!(
+        ed.switch_ability(b, s, vec![0; 6]).err(),
+        Some(err("Ability not available"))
+    );
+}
+
 fn evolving(species: u16) -> EditRequest {
     EditRequest {
         evolve: Some(species),

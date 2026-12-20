@@ -9,14 +9,24 @@
 	import LegalityReport from '#lib/components/LegalityReport.svelte';
 	import MovePicker from '#lib/components/MovePicker.svelte';
 	import { errorText } from '#lib/utils.js';
-	import type { Choices, EditRequest, IvFix, Named, Preview, Summary } from '#lib/verity.js';
+	import type {
+		AbilitySwitch,
+		Choices,
+		EditRequest,
+		IvFix,
+		Named,
+		Preview,
+		Summary
+	} from '#lib/verity.js';
 
 	let {
 		summary,
 		choices,
 		preview,
 		apply,
-		closestIvs
+		closestIvs,
+		otherAbility,
+		switchAbility
 	}: {
 		summary: Summary;
 		choices: Choices;
@@ -26,6 +36,10 @@
 		apply: (edit: EditRequest, legalMode: boolean) => string | undefined;
 		/** Gen 4 wild catches only; absent otherwise. */
 		closestIvs?: ((ivs: number[]) => IvFix) | undefined;
+		/** The ability it can switch to; absent when it can't. */
+		otherAbility?: Named | undefined;
+		/** Throws when no legal PID gives the other ability. */
+		switchAbility?: ((ivs: number[]) => AbilitySwitch) | undefined;
 	} = $props();
 
 	// The save stores stats as HP, Atk, Def, Spe, SpA, SpD; the form shows the games' order.
@@ -55,6 +69,10 @@
 	let ribbons = $state([...orig.ribbons]);
 	/** The species to evolve into, if any. */
 	let evolve: number | undefined = $state();
+	/** The ability switch in the form, and the PID and IVs to go back to. */
+	let switched: AbilitySwitch | undefined = $state.raw();
+	let beforeSwitch: { pid: number | undefined; ivs: number[] } | undefined;
+	let abilityNote = $state('');
 	let legalMode = $state(true);
 	let status = $state('');
 	let ivNote = $state('');
@@ -73,6 +91,7 @@
 		if (friendship !== orig.friendship) r.friendship = clamp(friendship, 0, 255);
 		if (!same(ivs, orig.ivs)) r.ivs = ivs.map((v) => clamp(v, 0, 31));
 		if (pid !== undefined) r.pid = pid;
+		if (switched) r.ability = switched.ability;
 		if (!same(evs, orig.evs)) r.evs = evs.map((v) => clamp(v, 0, 255));
 		if (
 			!same(
@@ -105,8 +124,11 @@
 
 	function setIv(i: number, v: number) {
 		ivs[i] = v;
-		pid = undefined; // a hand-set spread no longer goes with the proposed PID
 		ivNote = '';
+		if (switched && !switched.ivsTied) return;
+		// A hand-set spread no longer goes with the proposed PID.
+		pid = switched = undefined;
+		abilityNote = '';
 	}
 
 	function findClosest() {
@@ -115,11 +137,38 @@
 			const fix = closestIvs(ivs.map((v) => clamp(v, 0, 31)));
 			ivs = [...fix.ivs];
 			pid = fix.pid;
+			// This PID goes with the ability as saved.
+			switched = undefined;
+			abilityNote = '';
 			ivNote = fix.distance
 				? `Closest legal spread: ${fix.distance} IV point${fix.distance === 1 ? '' : 's'} away (PID changes too).`
 				: 'Already a legal spread.';
 		} catch (e) {
 			ivNote = errorText(e);
+		}
+	}
+
+	function toggleAbility() {
+		if (!switchAbility) return;
+		if (switched) {
+			if (switched.ivsTied && beforeSwitch) ivs = beforeSwitch.ivs;
+			pid = beforeSwitch?.pid;
+			switched = undefined;
+			abilityNote = '';
+			return;
+		}
+		try {
+			const s = switchAbility(ivs.map((v) => clamp(v, 0, 31)));
+			beforeSwitch = { pid, ivs: [...ivs] };
+			ivs = [...s.ivs];
+			pid = s.pid;
+			switched = s;
+			ivNote = '';
+			abilityNote = s.distance
+				? `Changes the PID, and IVs by ${s.distance} point${s.distance === 1 ? '' : 's'} (see Stats). Nature, gender and shininess stay.`
+				: 'Changes the PID. IVs, nature, gender and shininess stay.';
+		} catch (e) {
+			abilityNote = `No switch: ${errorText(e)}`;
 		}
 	}
 
@@ -181,7 +230,8 @@
 						metDate = orig.metDate;
 						contest = [...orig.contest];
 						ribbons = [...orig.ribbons];
-						evolve = undefined;
+						evolve = switched = undefined;
+						abilityNote = '';
 						status = ivNote = '';
 					}}>Undo changes</Button
 				>
@@ -244,6 +294,20 @@
 						</p>
 					{/if}
 				</fieldset>
+			{/if}
+			{#if otherAbility}
+				<div class="flex flex-col gap-1" data-testid="ability">
+					<span class="font-medium">Ability</span>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span>{name(result.preview?.summary.ability ?? orig.ability)}</span>
+						<Button variant="outline" size="sm" onclick={toggleAbility}>
+							{switched ? `Keep ${name(orig.ability)}` : `Switch to ${name(otherAbility)}`}
+						</Button>
+					</div>
+					{#if abilityNote}
+						<p class="text-xs text-muted-foreground" data-testid="ability-note">{abilityNote}</p>
+					{/if}
+				</div>
 			{/if}
 			<div class="flex flex-col gap-1">
 				<Label for="nickname">Nickname</Label>
